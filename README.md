@@ -30,16 +30,48 @@ python -m pip install -e .
 Keep the CA private key offline and back it up securely. The commands below are a local demonstration only.
 
 ```sh
-cisv init-ca --store ./demo-pki
-cisv issue --store ./demo-pki --name alice --out ./alice
-cisv sign --cert ./alice/cert.pem --key ./alice/key.pem --artifact ./example.txt --out ./example.cisv.json
-cisv verify --root ./demo-pki/root-cert.pem --crl ./demo-pki/revocations.pem --artifact ./example.txt --signature ./example.cisv.json
-cisv encrypt --recipient-cert ./alice/cert.pem --root ./demo-pki/root-cert.pem --crl ./demo-pki/revocations.pem --input ./example.txt --output ./example.enc.json
-cisv decrypt --key ./alice/key.pem --input ./example.enc.json --output ./example.dec.txt
-cisv revoke --store ./demo-pki --serial <serial-number>
+python -m cisv.cli init-ca --store ./demo-pki
+python -m cisv.cli issue --store ./demo-pki --name alice --out ./alice
+python -m cisv.cli sign --cert ./alice/cert.pem --key ./alice/key.pem --artifact ./example.txt --out ./example.cisv.json
+python -m cisv.cli verify --root ./demo-pki/root-cert.pem --crl ./demo-pki/revocations.pem --artifact ./example.txt --signature ./example.cisv.json
+python -m cisv.cli encrypt --recipient-cert ./alice/cert.pem --root ./demo-pki/root-cert.pem --crl ./demo-pki/revocations.pem --input ./example.txt --output ./example.enc.json
+python -m cisv.cli decrypt --key ./alice/key.pem --input ./example.enc.json --output ./example.dec.txt
+python -m cisv.cli revoke --store ./demo-pki --serial <serial-number>
 ```
 
 Do not commit private keys, tokens, or production signing secrets. Use a GitHub Actions secret or a managed key service for a demonstration pipeline, and prefer short-lived workload identity certificates in a real deployment. Pin container images by digest. Do not treat a tag as an immutable identity.
+
+## Build and sign a real Docker image (Windows PowerShell)
+
+Install and start Docker Desktop with Linux containers enabled. From the project folder, check that both the client and engine are available:
+
+```powershell
+docker --version
+docker info
+```
+
+Build and run the CISV CLI container:
+
+```powershell
+docker build -t cisv:demo .
+docker run --rm cisv:demo
+```
+
+To test signing against an actual registry digest, start a local registry (for learning only; it has no TLS or access control), tag and push the image, then sign the exact digest returned by the registry. This assumes you already created `demo-pki` and `demo-alice` with the quick-start commands above.
+
+```powershell
+docker run -d --name cisv-registry -p 127.0.0.1:5000:5000 registry:3
+docker tag cisv:demo localhost:5000/cisv:demo
+docker push localhost:5000/cisv:demo
+$repoDigest = docker image inspect --format='{{index .RepoDigests 0}}' localhost:5000/cisv:demo
+$repoDigest
+$digest = $repoDigest.Split('@')[1]
+$digest | Set-Content -NoNewline -Encoding ascii .\image.digest
+python -m cisv.cli sign --cert .\demo-alice\cert.pem --key .\demo-alice\key.pem --artifact .\image.digest --out .\image.sig.json
+python -m cisv.cli verify --root .\demo-pki\root-cert.pem --crl .\demo-pki\revocations.pem --artifact .\image.digest --signature .\image.sig.json
+```
+
+The verifier should print `VERIFIED: CN=Alice`. To see rejection, change the digest file and run the verify command again; it should report a digest mismatch. The registry's local HTTP setup is only for this test. Remove it when finished with `docker rm -f -v cisv-registry`.
 
 ## GitHub Actions and Kubernetes
 

@@ -3,7 +3,11 @@ __pycache__/
 .pytest_cache/
 *.py[cod]
 .cisv-identity/
-demo-pki/
+demo-*/
 *.enc.json
+*.sig.json
+*.egg-info/
+example.txt
+image.*
 work/
 outputs/
