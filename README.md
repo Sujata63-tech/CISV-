@@ -91,6 +91,8 @@ python -m unittest discover -s tests -v
 
 The security tests cover accepted signatures, content and signature modification, revocation, untrusted roots, and hybrid-encryption tampering. Each rejection demonstrates the control preventing a specific attack.
 
+For a manual walkthrough using Docker, encryption, revocation, and an untrusted CA, see [docs/END_TO_END_VALIDATION.md](docs/END_TO_END_VALIDATION.md).
+
 ## Coursework deliverables to complete
 
 - Record your own design decisions, experiments, implementation challenges, and improvements in the 2,500-word report. Attribute external sources and disclose AI assistance as required by the brief.
