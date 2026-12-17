@@ -124,16 +124,23 @@ def revoke_certificate(store: Path, serial: int, password: str) -> None:
     root_cert = _cert(store / "root-cert.pem")
     ca_key = _load_private(store / "root-key.pem", password)
     crl_path = store / "revocations.pem"
-    try:
-        old = x509.load_pem_x509_crl(crl_path.read_bytes())
-        revoked = list(old)
-    except (ValueError, OSError):
-        revoked = []
+    old = _load_verified_crl(root_cert, crl_path)
+    revoked = list(old)
     if any(r.serial_number == serial for r in revoked):
         return
     item = x509.RevokedCertificateBuilder().serial_number(serial).revocation_date(_utcnow()).build()
     crl = _new_crl(root_cert, ca_key, [*revoked, item])
     crl_path.write_bytes(crl.public_bytes(serialization.Encoding.PEM))
+
+
+def refresh_crl(store: Path, password: str) -> None:
+    """Renew the issuer-signed CRL while preserving every existing revocation."""
+    root_cert = _cert(store / "root-cert.pem")
+    ca_key = _load_private(store / "root-key.pem", password)
+    crl_path = store / "revocations.pem"
+    old_crl = _load_verified_crl(root_cert, crl_path)
+    renewed = _new_crl(root_cert, ca_key, list(old_crl))
+    crl_path.write_bytes(renewed.public_bytes(serialization.Encoding.PEM))
 
 
 def _verify_trust(cert: x509.Certificate, root: x509.Certificate, crl: x509.CertificateRevocationList) -> None:
@@ -232,6 +239,18 @@ def _crl(path: Path) -> x509.CertificateRevocationList:
         return x509.load_pem_x509_crl(path.read_bytes())
     except (OSError, ValueError) as exc:
         raise CISVError(f"Cannot read revocation list: {path}") from exc
+
+
+def _load_verified_crl(root: x509.Certificate, path: Path) -> x509.CertificateRevocationList:
+    crl = _crl(path)
+    if crl.issuer != root.subject:
+        raise CISVError("Current revocation list belongs to a different issuer")
+    try:
+        root.public_key().verify(crl.signature, crl.tbs_certlist_bytes,
+                                 padding.PKCS1v15(), crl.signature_hash_algorithm)
+    except (InvalidSignature, TypeError) as exc:
+        raise CISVError("Current revocation list signature is invalid") from exc
+    return crl
 
 
 def encrypt_file(source: Path, recipient_cert_path: Path, out: Path,

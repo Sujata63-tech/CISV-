@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .admission import serve as serve_admission
 from .core import (CISVError, create_ca, decrypt_file, encrypt_file,
-                   issue_certificate, revoke_certificate, sign_artifact, verify_artifact)
+                   issue_certificate, refresh_crl, revoke_certificate, sign_artifact, verify_artifact)
 
 
 def _password(confirm: bool = False) -> str:
@@ -31,6 +31,8 @@ def parser() -> argparse.ArgumentParser:
     issue.add_argument("--out", type=Path, required=True); issue.add_argument("--days", type=int, default=365)
     revoke = sub.add_parser("revoke", help="revoke a signer certificate by decimal serial number")
     revoke.add_argument("--store", type=Path, required=True); revoke.add_argument("--serial", type=int, required=True)
+    refresh = sub.add_parser("refresh-crl", help="renew the CA-signed CRL without clearing revocations")
+    refresh.add_argument("--store", type=Path, required=True)
     sign = sub.add_parser("sign", help="sign artifact content and identity metadata")
     sign.add_argument("--cert", type=Path, required=True); sign.add_argument("--key", type=Path, required=True)
     sign.add_argument("--artifact", type=Path, required=True); sign.add_argument("--out", type=Path, required=True)
@@ -63,6 +65,8 @@ def main() -> None:
             print(f"Issued certificate for {args.name}; serial={serial}")
         elif args.command == "revoke":
             revoke_certificate(args.store, args.serial, _password()); print(f"Revoked serial {args.serial}")
+        elif args.command == "refresh-crl":
+            refresh_crl(args.store, _password()); print(f"Refreshed revocation list in {args.store}")
         elif args.command == "sign":
             sign_artifact(args.artifact, args.cert, args.key, args.out, _password()); print(f"Signed {args.artifact}")
         elif args.command == "verify":

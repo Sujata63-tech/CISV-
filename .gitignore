@@ -15,6 +15,11 @@ carol/
 example.txt
 carol.txt
 message.dec.txt
+admission.ext
+k8s/admission-ca.*
+k8s/admission.csr
+k8s/admission.crt
+k8s/admission.srl
 image.*
 work/
 outputs/

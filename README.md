@@ -12,7 +12,7 @@ CISV is a coursework prototype that demonstrates a small X.509 public key infras
 | Key lifecycle | Separate root, signer and recipient keys; encrypted private-key storage; issuance and revocation commands |
 | Multi-user / attacks | Alice and Bob signer identities, untrusted identity, changed content/signature, expired/revoked/untrusted certificate scenarios |
 | Open-source engineering | Install instructions, examples, tests, CI workflow, license and security notes |
-| Container workflow | Build/push by digest, sign digest metadata in CI, verify before deployment; admission webhook is a documented integration target |
+| Container workflow | Build/push by digest, sign digest metadata in CI, verify before deployment; TLS Kubernetes AdmissionReview webhook and sample manifest |
 
 ## Install
 
@@ -37,9 +37,10 @@ python -m cisv.cli verify --root ./demo-pki/root-cert.pem --crl ./demo-pki/revoc
 python -m cisv.cli encrypt --recipient-cert ./alice/cert.pem --root ./demo-pki/root-cert.pem --crl ./demo-pki/revocations.pem --input ./example.txt --output ./example.enc.json
 python -m cisv.cli decrypt --key ./alice/key.pem --input ./example.enc.json --output ./example.dec.txt
 python -m cisv.cli revoke --store ./demo-pki --serial <serial-number>
+python -m cisv.cli refresh-crl --store ./demo-pki
 ```
 
-Do not commit private keys, tokens, or production signing secrets. Use a GitHub Actions secret or a managed key service for a demonstration pipeline, and prefer short-lived workload identity certificates in a real deployment. Pin container images by digest. Do not treat a tag as an immutable identity.
+Do not commit private keys, tokens, or production signing secrets. Use a GitHub Actions secret or a managed key service for a demonstration pipeline, and prefer short-lived workload identity certificates in a real deployment. The local CRL expires after seven days; renew it with `refresh-crl`, then update any GitHub/Kubernetes trust copy. Pin container images by digest. Do not treat a tag as an immutable identity.
 
 ## Build and sign a real Docker image (Windows PowerShell)
 
@@ -75,13 +76,13 @@ The verifier should print `VERIFIED: CN=Alice`. To see rejection, change the dig
 
 ## GitHub Actions and Kubernetes
 
-The example workflow builds an image, pushes it, captures its registry digest, signs the digest statement, and verifies that statement before publishing a signature bundle. Configure registry credentials and the signer certificate/key as protected GitHub environment secrets. The Kubernetes adapter accepts only digest-pinned images whose bundle is mounted in its read-only bundle volume and whose certificate subject is explicitly allowlisted. The workflow artifact must be copied to that volume by your deployment process; the prototype does not yet fetch OCI referrers from a registry. Apply [k8s/admission.yaml](k8s/admission.yaml) after replacing its image, TLS CA bundle, and trust/signature volume setup. Its `failurePolicy: Fail` rejects deployments if the verifier is unavailable. For a production cluster, use a maintained signing format and verifier (for example, OCI referrers plus a policy controller), protected root bundle, and managed key service.
+The example workflow builds an image, pushes it, captures its registry digest, signs the digest statement, and verifies it before publishing a signature-bundle artifact. [GitHub setup instructions](docs/GITHUB_SETUP.md) cover the required secrets and first push. The TLS Kubernetes AdmissionReview server accepts only digest-pinned images with a signature in its read-only ConfigMap and an allowlisted certificate subject. [Kubernetes setup instructions](k8s/README.md) cover its TLS, trust data, bundle, and namespace opt-in. The workflow artifact must currently be copied into the mounted bundle ConfigMap by your deployment process; CISV does not fetch OCI referrers automatically. Its `failurePolicy: Fail` rejects matching deployments if the verifier is unavailable. For production, use a maintained signing format and policy controller, protected trust bundle, and managed key service.
 
 ## Security model and limitations
 
 The root certificate is the trust anchor. The issuer signs leaf certificates and revocation lists. Signatures use RSA-PSS with SHA-256; certificates use RSA-3072 and SHA-256. Files use AES-256-GCM with a fresh random key and nonce; RSA-OAEP/SHA-256 encrypts that key. These are established library implementations, not custom primitives. The signed statement binds a content digest to a certificate identity and timestamp. Verification must use a root certificate obtained through a trusted channel.
 
-This prototype has no transparency log, timestamp authority, online OCSP service, HSM integration, automated key rotation, registry referrer support, or Kubernetes admission server. Its local CA database and revocation list are educational. A compromised CA key defeats the trust model; revoke and replace affected identities, rotate credentials, and investigate signatures created during the compromise window. For production, prefer Sigstore/Cosign or an equivalent reviewed ecosystem and use hardware-backed or workload identity keys.
+This prototype has no transparency log, timestamp authority, online OCSP service, HSM integration, automated key rotation, or automatic registry referrer retrieval. Its local CA database and revocation list are educational. The admission server is a basic reference implementation without production hardening or high availability. A compromised CA key defeats the trust model; revoke and replace affected identities, rotate credentials, and investigate signatures created during the compromise window. For production, prefer Sigstore/Cosign or an equivalent reviewed ecosystem and use hardware-backed or workload identity keys.
 
 ## Tests
 

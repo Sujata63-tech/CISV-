@@ -8,7 +8,7 @@ Run these commands from the repository folder in PowerShell. Enter the password 
 python -m unittest discover -s tests -v
 ```
 
-Expected: 8 tests pass. They exercise accepted artifact signing, content tampering, signature modification, expired and revoked certificates, an untrusted root, signer impersonation, AES-GCM tampering, and the admission policy decision.
+Expected: 10 tests pass. They exercise accepted artifact signing, content tampering, signature modification, expired and revoked certificates, untrusted roots and CRL signatures, signer impersonation, AES-GCM tampering, and HTTP/TLS AdmissionReview allow/deny decisions.
 
 ## 2. Verify and run the pushed Docker image by immutable digest
 

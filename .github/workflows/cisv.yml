@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test:
@@ -25,20 +24,14 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     environment: image-signing
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        id: build
-        with:
-          context: .
-          push: true
-          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+      - name: Normalize GHCR image name
+        id: image
+        run: echo "name=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -52,25 +45,53 @@ jobs:
           CRL_B64: ${{ secrets.CISV_CRL_B64 }}
           KEY_PASSWORD: ${{ secrets.CISV_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          [[ -n "$SIGNER_CERT_B64" ]] || { echo "Missing CISV_SIGNER_CERT_B64" >&2; exit 1; }
+          [[ -n "$SIGNER_KEY_B64" ]] || { echo "Missing CISV_SIGNER_KEY_B64" >&2; exit 1; }
+          [[ -n "$ROOT_CERT_B64" ]] || { echo "Missing CISV_ROOT_CERT_B64" >&2; exit 1; }
+          [[ -n "$CRL_B64" ]] || { echo "Missing CISV_CRL_B64" >&2; exit 1; }
+          [[ -n "$KEY_PASSWORD" ]] || { echo "Missing CISV_KEY_PASSWORD" >&2; exit 1; }
           mkdir -p .cisv-identity
-          echo "$SIGNER_CERT_B64" | base64 --decode > .cisv-identity/cert.pem
-          echo "$SIGNER_KEY_B64" | base64 --decode > .cisv-identity/key.pem
-          echo "$ROOT_CERT_B64" | base64 --decode > .cisv-identity/root.pem
-          echo "$CRL_B64" | base64 --decode > .cisv-identity/crl.pem
+          printf '%s' "$SIGNER_CERT_B64" | base64 --decode > .cisv-identity/cert.pem
+          printf '%s' "$SIGNER_KEY_B64" | base64 --decode > .cisv-identity/key.pem
+          printf '%s' "$ROOT_CERT_B64" | base64 --decode > .cisv-identity/root.pem
+          printf '%s' "$CRL_B64" | base64 --decode > .cisv-identity/crl.pem
           chmod 600 .cisv-identity/key.pem
+      - name: Validate signing identity before publishing an image
+        env:
+          KEY_PASSWORD: ${{ secrets.CISV_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' 'cisv-preflight' > preflight.txt
+          printf '%s' "$KEY_PASSWORD" | cisv sign --cert .cisv-identity/cert.pem --key .cisv-identity/key.pem --artifact preflight.txt --out preflight.sig.json
+          cisv verify --root .cisv-identity/root.pem --crl .cisv-identity/crl.pem --artifact preflight.txt --signature preflight.sig.json
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
       - name: Sign and verify pushed image digest
         env:
           KEY_PASSWORD: ${{ secrets.CISV_KEY_PASSWORD }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
         run: |
           printf '%s' "$IMAGE_DIGEST" > image.digest
           printf '%s' "$KEY_PASSWORD" | cisv sign --cert .cisv-identity/cert.pem --key .cisv-identity/key.pem --artifact image.digest --out image.sig.json
           cisv verify --root .cisv-identity/root.pem --crl .cisv-identity/crl.pem --artifact image.digest --signature image.sig.json
           DIGEST_HEX="${IMAGE_DIGEST#sha256:}"
-          cp image.sig.json "${DIGEST_HEX}.json"
-          echo "Deploy only the immutable image ghcr.io/${GITHUB_REPOSITORY}@${IMAGE_DIGEST} after cluster-side policy verification."
+          mkdir -p signature-bundle
+          cp image.sig.json "signature-bundle/${DIGEST_HEX}.json"
+          echo "Deploy only the immutable image ${IMAGE_NAME}@${IMAGE_DIGEST} after cluster-side policy verification."
       - uses: actions/upload-artifact@v4
         with:
           name: cisv-signature-bundle-${{ github.sha }}
-          path: '*.json'
+          path: signature-bundle/*.json
           if-no-files-found: error

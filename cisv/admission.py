@@ -49,17 +49,22 @@ def evaluate(review: dict[str, Any], signatures: Path, root: Path, crl: Path,
     return {"apiVersion": "admission.k8s.io/v1", "kind": "AdmissionReview", "response": response}
 
 
-def serve(address: str, port: int, signatures: Path, root: Path, crl: Path,
-          allowed_subjects: set[str], tls_cert: Path, tls_key: Path) -> None:
+def create_server(address: str, port: int, signatures: Path, root: Path, crl: Path,
+                  allowed_subjects: set[str], tls_cert: Path, tls_key: Path) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            if self.path != "/validate" or int(self.headers.get("Content-Length", "0")) > 1_048_576:
+            try:
+                content_length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self.send_error(400)
+                return
+            if self.path != "/validate" or not 0 < content_length <= 1_048_576:
                 self.send_error(400)
                 return
             try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                body = json.loads(self.rfile.read(content_length))
                 answer = evaluate(body, signatures, root, crl, allowed_subjects)
-            except (ValueError, json.JSONDecodeError):
+            except (ValueError, TypeError, json.JSONDecodeError):
                 self.send_error(400)
                 return
             output = json.dumps(answer).encode("utf-8")
@@ -77,4 +82,9 @@ def serve(address: str, port: int, signatures: Path, root: Path, crl: Path,
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(tls_cert), str(tls_key))
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    server.serve_forever()
+    return server
+
+
+def serve(address: str, port: int, signatures: Path, root: Path, crl: Path,
+          allowed_subjects: set[str], tls_cert: Path, tls_key: Path) -> None:
+    create_server(address, port, signatures, root, crl, allowed_subjects, tls_cert, tls_key).serve_forever()

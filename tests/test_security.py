@@ -2,8 +2,11 @@
 
 import base64
 import hashlib
+import http.client
 import json
+import ssl
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,8 +16,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
 from cisv.core import (CISVError, create_ca, decrypt_file, encrypt_file,
-                       issue_certificate, revoke_certificate, sign_artifact, verify_artifact)
-from cisv.admission import evaluate
+                       issue_certificate, refresh_crl, revoke_certificate, sign_artifact, verify_artifact)
+from cisv.admission import create_server, evaluate
 
 PASSWORD = "coursework-demo-password"
 
@@ -56,8 +59,16 @@ class CISVSecurityTests(unittest.TestCase):
 
     def test_revoked_certificate_is_rejected(self):
         revoke_certificate(self.store, self.alice_serial, PASSWORD)
+        refresh_crl(self.store, PASSWORD)
         with self.assertRaisesRegex(CISVError, "revoked"):
             self.verify()
+
+    def test_crl_refresh_rejects_a_list_not_signed_by_its_root(self):
+        other_store = self.base / "other-pki"
+        create_ca(other_store, PASSWORD)
+        (self.store / "revocations.pem").write_bytes((other_store / "revocations.pem").read_bytes())
+        with self.assertRaisesRegex(CISVError, "signature is invalid"):
+            refresh_crl(self.store, PASSWORD)
 
     def test_expired_signer_certificate_is_rejected(self):
         root = x509.load_pem_x509_certificate((self.store / "root-cert.pem").read_bytes())
@@ -134,6 +145,46 @@ class CISVSecurityTests(unittest.TestCase):
         deny = evaluate(pod, self.base, self.store / "root-cert.pem", self.store / "revocations.pem",
                         {"CN=Alice"})
         self.assertFalse(deny["response"]["allowed"])
+
+    def test_admission_https_endpoint_accepts_and_rejects_reviews(self):
+        digest = hashlib.sha256(b"container manifest").hexdigest()
+        statement_file = self.base / "https-statement.txt"
+        statement_file.write_text(f"sha256:{digest}", encoding="ascii")
+        signature_file = self.base / f"{digest}.json"
+        sign_artifact(statement_file, self.alice / "cert.pem", self.alice / "key.pem", signature_file, PASSWORD)
+
+        tls_key = serialization.load_pem_private_key((self.alice / "key.pem").read_bytes(), PASSWORD.encode())
+        tls_key_path = self.base / "tls-key.pem"
+        tls_key_path.write_bytes(tls_key.private_bytes(serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        tls_cert_path = self.alice / "cert.pem"
+        server = create_server("127.0.0.1", 0, self.base, self.store / "root-cert.pem",
+                               self.store / "revocations.pem", {"CN=Alice"}, tls_cert_path, tls_key_path)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        context = ssl._create_unverified_context()  # Certificate trust is separately tested by the Kubernetes API server.
+
+        def request(image):
+            connection = http.client.HTTPSConnection("127.0.0.1", server.server_port, context=context)
+            review = {"apiVersion": "admission.k8s.io/v1", "kind": "AdmissionReview",
+                      "request": {"uid": "http-test", "object": {"spec": {"containers": [{"image": image}]}}}}
+            connection.request("POST", "/validate", body=json.dumps(review), headers={"Content-Type": "application/json"})
+            response = connection.getresponse()
+            body = json.loads(response.read())
+            connection.close()
+            return response.status, body
+
+        try:
+            status, accepted = request(f"registry.example/cisv@sha256:{digest}")
+            self.assertEqual(status, 200)
+            self.assertTrue(accepted["response"]["allowed"])
+            status, rejected = request("registry.example/cisv:latest")
+            self.assertEqual(status, 200)
+            self.assertFalse(rejected["response"]["allowed"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
 
 if __name__ == "__main__":
