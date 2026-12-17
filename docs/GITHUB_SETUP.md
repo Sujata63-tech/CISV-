@@ -23,7 +23,7 @@ Issue a separate identity using your existing demo CA. Keep the CA private key o
 python -m cisv.cli issue --store .\demo-pki --name GitHub-Actions --out .\demo-github-actions
 ```
 
-Use a strong password and keep it available for the environment secret. This example uses a long-lived encrypted key in GitHub Secrets for coursework; production CI should use short-lived workload identity or a managed signing service.
+The command first asks for the existing CA private-key password, then asks you to choose and confirm a new password for the GitHub-Actions private key. Use a strong, unique signer-key password; this new password is the value for `CISV_KEY_PASSWORD`. Keep the CA private key on your machine and offline when you are not issuing or revoking certificates. This example uses a long-lived encrypted key in GitHub Secrets for coursework; production CI should use short-lived workload identity or a managed signing service.
 
 ## 3. Configure the GitHub environment secrets
 

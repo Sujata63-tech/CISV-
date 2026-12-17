@@ -45,6 +45,18 @@ class CISVSecurityTests(unittest.TestCase):
     def test_legitimate_identity_verifies(self):
         self.assertEqual(self.verify(), "CN=Alice")
 
+    def test_signer_key_can_use_a_password_distinct_from_the_ca_key(self):
+        ci_key_password = "separate-ci-key-password"
+        ci_identity = self.base / "ci-identity"
+        issue_certificate(self.store, "GitHub-Actions", ci_identity, PASSWORD,
+                          signer_password=ci_key_password)
+        serialization.load_pem_private_key((self.store / "root-key.pem").read_bytes(), PASSWORD.encode())
+        serialization.load_pem_private_key((ci_identity / "key.pem").read_bytes(), ci_key_password.encode())
+        output = self.base / "ci-signature.json"
+        sign_artifact(self.artifact, ci_identity / "cert.pem", ci_identity / "key.pem",
+                      output, ci_key_password)
+        self.assertEqual(self.verify(signature=output), "CN=GitHub-Actions")
+
     def test_tampered_artifact_is_rejected(self):
         self.artifact.write_text("sha256:attacker-modified", encoding="utf-8")
         with self.assertRaisesRegex(CISVError, "digest mismatch"):

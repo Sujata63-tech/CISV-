@@ -95,13 +95,14 @@ def _new_crl(ca_cert: x509.Certificate, ca_key, revoked=()) -> x509.CertificateR
     return builder.sign(ca_key, hashes.SHA256())
 
 
-def issue_certificate(store: Path, name: str, out: Path, password: str, days: int = 365) -> int:
+def issue_certificate(store: Path, name: str, out: Path, ca_password: str, days: int = 365,
+                      signer_password: str | None = None) -> int:
     if not 1 <= days <= 825:
         raise CISVError("Certificate lifetime must be between 1 and 825 days")
     if (out / "key.pem").exists() or (out / "cert.pem").exists():
         raise CISVError(f"Identity files already exist in {out}; refusing to overwrite keys")
     root_cert = _cert(store / "root-cert.pem")
-    ca_key = _load_private(store / "root-key.pem", password)
+    ca_key = _load_private(store / "root-key.pem", ca_password)
     key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
     now = _utcnow()
     cert = (x509.CertificateBuilder().subject_name(_name(name)).issuer_name(root_cert.subject)
@@ -115,7 +116,7 @@ def issue_certificate(store: Path, name: str, out: Path, password: str, days: in
             x509.oid.ExtendedKeyUsageOID.EMAIL_PROTECTION]), critical=False)
         .sign(ca_key, hashes.SHA256()))
     out.mkdir(parents=True, exist_ok=True)
-    _write_private(out / "key.pem", key, password)
+    _write_private(out / "key.pem", key, ca_password if signer_password is None else signer_password)
     (out / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     return cert.serial_number
 

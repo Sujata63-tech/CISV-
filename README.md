@@ -28,6 +28,7 @@ python -m pip install -e .
 ## Quick start
 
 Keep the CA private key offline and back it up securely. The commands below are a local demonstration only.
+When issuing a certificate, CISV asks for the CA key password and then a separate password for the new signer key.
 
 ```sh
 python -m cisv.cli init-ca --store ./demo-pki

@@ -12,11 +12,11 @@ from .core import (CISVError, create_ca, decrypt_file, encrypt_file,
                    issue_certificate, refresh_crl, revoke_certificate, sign_artifact, verify_artifact)
 
 
-def _password(confirm: bool = False) -> str:
-    password = getpass.getpass("Private-key password: ")
+def _password(confirm: bool = False, prompt: str = "Private-key password") -> str:
+    password = getpass.getpass(f"{prompt}: ")
     if len(password) < 12:
         raise CISVError("Use a password of at least 12 characters")
-    if confirm and password != getpass.getpass("Repeat password: "):
+    if confirm and password != getpass.getpass(f"Repeat {prompt.lower()}: "):
         raise CISVError("Passwords do not match")
     return password
 
@@ -59,16 +59,20 @@ def main() -> None:
     args = parser().parse_args()
     try:
         if args.command == "init-ca":
-            create_ca(args.store, _password(True)); print(f"Created root CA in {args.store}")
+            create_ca(args.store, _password(True, "Root CA key password")); print(f"Created root CA in {args.store}")
         elif args.command == "issue":
-            serial = issue_certificate(args.store, args.name, args.out, _password(True), args.days)
+            ca_password = _password(prompt="CA private-key password")
+            signer_password = _password(True, f"{args.name} signer-key password")
+            serial = issue_certificate(args.store, args.name, args.out, ca_password, args.days,
+                                       signer_password=signer_password)
             print(f"Issued certificate for {args.name}; serial={serial}")
         elif args.command == "revoke":
-            revoke_certificate(args.store, args.serial, _password()); print(f"Revoked serial {args.serial}")
+            revoke_certificate(args.store, args.serial, _password(prompt="CA private-key password")); print(f"Revoked serial {args.serial}")
         elif args.command == "refresh-crl":
-            refresh_crl(args.store, _password()); print(f"Refreshed revocation list in {args.store}")
+            refresh_crl(args.store, _password(prompt="CA private-key password")); print(f"Refreshed revocation list in {args.store}")
         elif args.command == "sign":
-            sign_artifact(args.artifact, args.cert, args.key, args.out, _password()); print(f"Signed {args.artifact}")
+            sign_artifact(args.artifact, args.cert, args.key, args.out,
+                          _password(prompt="Signer private-key password")); print(f"Signed {args.artifact}")
         elif args.command == "verify":
             identity = verify_artifact(args.artifact, args.signature, args.root, args.crl)
             print(f"VERIFIED: {identity}")
@@ -76,7 +80,8 @@ def main() -> None:
             encrypt_file(args.input, args.recipient_cert, args.output, args.root, args.crl)
             print(f"Encrypted {args.input}")
         elif args.command == "decrypt":
-            decrypt_file(args.input, args.key, args.output, _password()); print(f"Decrypted to {args.output}")
+            decrypt_file(args.input, args.key, args.output,
+                         _password(prompt="Recipient private-key password")); print(f"Decrypted to {args.output}")
         elif args.command == "serve-admission":
             serve_admission(args.address, args.port, args.signatures, args.root, args.crl,
                             set(args.allow_subject), args.tls_cert, args.tls_key)
