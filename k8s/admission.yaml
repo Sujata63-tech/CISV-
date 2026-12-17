@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cisv-admission
+  namespace: cisv-system
+spec:
+  selector:
+    app: cisv-admission
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cisv-admission
+  namespace: cisv-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cisv-admission
+  template:
+    metadata:
+      labels:
+        app: cisv-admission
+    spec:
+      containers:
+        - name: verifier
+          # Publish the CISV package as an image and replace this placeholder.
+          image: ghcr.io/OWNER/REPOSITORY/cisv-admission:VERSION
+          command: ["cisv", "serve-admission"]
+          args:
+            - "--signatures=/bundles"
+            - "--root=/trust/root.pem"
+            - "--crl=/trust/revocations.pem"
+            - "--allow-subject=CN=GitHub-Actions"
+            - "--tls-cert=/tls/tls.crt"
+            - "--tls-key=/tls/tls.key"
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            tcpSocket:
+              port: https
+          livenessProbe:
+            tcpSocket:
+              port: https
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: trust
+              mountPath: /trust
+              readOnly: true
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+            - name: bundles
+              mountPath: /bundles
+              readOnly: true
+      volumes:
+        - name: trust
+          secret:
+            secretName: cisv-trust
+        - name: tls
+          secret:
+            secretName: cisv-admission-tls
+        - name: bundles
+          persistentVolumeClaim:
+            claimName: cisv-signature-bundles
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: cisv-admission
+webhooks:
+  - name: images.cisv.example
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 5
+    matchPolicy: Equivalent
+    clientConfig:
+      # Replace CA_BUNDLE with base64 PEM trust for cisv-admission-tls.
+      caBundle: CA_BUNDLE
+      service:
+        namespace: cisv-system
+        name: cisv-admission
+        path: /validate
+        port: 443
+    rules:
+      - operations: ["CREATE", "UPDATE"]
+        apiGroups: ["", "apps"]
+        apiVersions: ["v1"]
+        resources: ["pods", "deployments"]
+        scope: Namespaced
