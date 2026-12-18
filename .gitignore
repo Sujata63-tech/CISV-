@@ -23,3 +23,5 @@ k8s/admission.srl
 image.*
 work/
 outputs/
+signature-bundle/
+github-preflight.txt

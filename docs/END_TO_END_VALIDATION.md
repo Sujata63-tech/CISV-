@@ -8,7 +8,7 @@ Run these commands from the repository folder in PowerShell. Enter the password 
 python -m unittest discover -s tests -v
 ```
 
-Expected: 10 tests pass. They exercise accepted artifact signing, content tampering, signature modification, expired and revoked certificates, untrusted roots and CRL signatures, signer impersonation, AES-GCM tampering, and HTTP/TLS AdmissionReview allow/deny decisions.
+Expected: 11 tests pass. They exercise accepted artifact signing, content tampering, signature modification, expired and revoked certificates, untrusted roots and CRL signatures, signer impersonation, AES-GCM tampering, and HTTP/TLS AdmissionReview allow/deny decisions, including Kubernetes' webhook URL query parameters.
 
 ## 2. Verify and run the pushed Docker image by immutable digest
 
@@ -77,7 +77,9 @@ python -m cisv.cli verify --root .\demo-pki\root-cert.pem --crl .\demo-pki\revoc
 
 Expected: verification rejects Mallory's certificate because it was issued by a different root.
 
-## 7. Integration boundaries
+## 7. Integration boundaries and live validation
 
-- The local admission policy is covered by automated unit tests. A live Kubernetes AdmissionReview exchange requires a cluster, a TLS serving certificate, a configured trust bundle, and signature bundles mounted at the path in `k8s/admission.yaml`.
-- The GitHub Actions workflow is present but has not run against a remote repository yet. A GitHub remote and protected signing/trust secrets must be configured first. The workflow artifact handoff to the cluster is manual in this prototype.
+- The GitHub Actions workflow has been run against the project repository. It tests the source, builds and pushes the image to GHCR by commit tag, signs the registry digest using the GitHub-Actions certificate, verifies it, and uploads a digest-named signature bundle.
+- The live Docker Desktop Kubernetes check admitted the signed digest-pinned CISV image. It denied both a tag-only `python:3.12-slim` image and a digest with no matching signature bundle.
+- A live deployment uses a TLS serving certificate, the signer CA and current CRL in a Kubernetes Secret, and digest-named signature envelopes in a ConfigMap. Refresh the ConfigMap and deployment image digest when approving a new build.
+- The workflow artifact handoff to Kubernetes remains manual in this prototype. It does not fetch OCI referrers, refresh trust automatically, or provide production high availability.

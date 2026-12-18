@@ -176,11 +176,11 @@ class CISVSecurityTests(unittest.TestCase):
         thread.start()
         context = ssl._create_unverified_context()  # Certificate trust is separately tested by the Kubernetes API server.
 
-        def request(image):
+        def request(image, path="/validate"):
             connection = http.client.HTTPSConnection("127.0.0.1", server.server_port, context=context)
             review = {"apiVersion": "admission.k8s.io/v1", "kind": "AdmissionReview",
                       "request": {"uid": "http-test", "object": {"spec": {"containers": [{"image": image}]}}}}
-            connection.request("POST", "/validate", body=json.dumps(review), headers={"Content-Type": "application/json"})
+            connection.request("POST", path, body=json.dumps(review), headers={"Content-Type": "application/json"})
             response = connection.getresponse()
             body = json.loads(response.read())
             connection.close()
@@ -190,6 +190,10 @@ class CISVSecurityTests(unittest.TestCase):
             status, accepted = request(f"registry.example/cisv@sha256:{digest}")
             self.assertEqual(status, 200)
             self.assertTrue(accepted["response"]["allowed"])
+            status, accepted_with_query = request(
+                f"registry.example/cisv@sha256:{digest}", "/validate?timeout=5s")
+            self.assertEqual(status, 200)
+            self.assertTrue(accepted_with_query["response"]["allowed"])
             status, rejected = request("registry.example/cisv:latest")
             self.assertEqual(status, 200)
             self.assertFalse(rejected["response"]["allowed"])
