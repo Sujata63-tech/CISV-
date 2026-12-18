@@ -8,6 +8,7 @@ import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .core import CISVError, verify_signed_bytes
 
@@ -58,7 +59,9 @@ def create_server(address: str, port: int, signatures: Path, root: Path, crl: Pa
             except ValueError:
                 self.send_error(400)
                 return
-            if self.path != "/validate" or not 0 < content_length <= 1_048_576:
+            # Kubernetes may append query parameters (such as timeout=5s) to
+            # the configured webhook path. Route by URL path, not full target.
+            if urlsplit(self.path).path != "/validate" or not 0 < content_length <= 1_048_576:
                 self.send_error(400)
                 return
             try:
