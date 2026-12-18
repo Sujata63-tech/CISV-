@@ -31,7 +31,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Normalize GHCR image name
         id: image
-        run: echo "name=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+        run: |
+          owner="$(printf '%s' "${GITHUB_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')"
+          repo="$(printf '%s' "${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+          [[ -n "$repo" ]] || { echo "Repository name cannot form a valid GHCR image name" >&2; exit 1; }
+          echo "name=ghcr.io/${owner}/${repo}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
